@@ -42,28 +42,27 @@ import (
 // the page's port are judged by the gateway (onePort), with a gateway key,
 // as everywhere.
 
-// boxSignIn says why the sign-in of the box magpie web runs on doesn't let
-// r in, and a few words of it for the log; "" when it does.
+// boxSignIn says why a proxy's sign-in doesn't let r in, and a few
+// words of it for the log. Both are empty when it lets r in.
 type boxSignIn func(r *http.Request) (why, short string)
 
-// webBoxSignIn is the sign-in MAGPIE_WEB_SIGN_IN names besides the key:
-// none when it is unset, lazyCatSignIn for lazycat. Any other value is an
-// error, and so is lazycat without LAZYCAT_APP_DOMAIN, which LazyCat sets
-// in each of an app's containers: where it isn't set, no box's ingress is
-// in front of magpie, and anyone could send the headers lazyCatSignIn
-// reads. Its being set proves no ingress either; that is the package's to
-// see to.
-func webBoxSignIn() (boxSignIn, error) {
+// webBoxSignIn checks the sign-in the operator chose for this listener.
+// Only LazyCat gives magpie an address to print for it (BoxLink).
+func webBoxSignIn(w *Web) (boxSignIn, error) {
 	switch v := os.Getenv("MAGPIE_WEB_SIGN_IN"); v {
 	case "":
 		return nil, nil
+	case "tailscale":
+		return tailscaleSignIn(w.Addr, os.Getenv("MAGPIE_TAILSCALE_ADMINS"))
 	case "lazycat":
-		if gateway.LazyCatURL() == "" {
+		u := gateway.LazyCatURL()
+		if u == "" {
 			return nil, errors.New("MAGPIE_WEB_SIGN_IN=lazycat is for magpie web behind a LazyCat box's ingress, and LAZYCAT_APP_DOMAIN, which LazyCat sets in an app's containers, isn't set to the app's domain: without the ingress, anyone could send the headers it reads")
 		}
+		w.BoxLink = u + "/"
 		return lazyCatSignIn, nil
 	default:
-		return nil, fmt.Errorf("MAGPIE_WEB_SIGN_IN is %q; it takes lazycat, or nothing for the key alone", v)
+		return nil, fmt.Errorf("MAGPIE_WEB_SIGN_IN is %q. Use lazycat, tailscale or leave it unset for the key alone", v)
 	}
 }
 
@@ -103,7 +102,7 @@ func lazyCatSignIn(r *http.Request) (why, short string) {
 	return boxFetched(r)
 }
 
-// boxFetched says why the box's sign-in can't let r in for where the
+// boxFetched says why the proxy's sign-in can't let r in for where the
 // browser says r came from (its Fetch Metadata), "" when it can: a request
 // of the page's own (Sec-Fetch-Site same-origin), one the user made (none:
 // an address typed, a bookmark), or a browser opening the page in a tab of
@@ -123,11 +122,11 @@ func boxFetched(r *http.Request) (why, short string) {
 		if r.Header.Get("Sec-Fetch-Mode") == "navigate" && r.Header.Get("Sec-Fetch-Dest") == "document" && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
 			return "", ""
 		}
-		return "Another page asked for this (Sec-Fetch-Site " + site + "), and the box's sign-in opens magpie in a tab of its own: never in another page's frame, or for its scripts and requests.", "asked by another page (" + site + ")"
+		return "Another page asked for this (Sec-Fetch-Site " + site + "). Open magpie in a tab of its own.", "asked by another page (" + site + ")"
 	case "":
-		return "This browser didn't say where the request came from (Sec-Fetch-Site), and the box's sign-in is taken from a browser that does, so that another page can't use it. Open magpie in a current browser, or with the link that carries the key, in the app's log.", "no Sec-Fetch-Site sent"
+		return "This browser didn't say where the request came from (Sec-Fetch-Site). To sign in through the proxy, open magpie in a current browser, or use the link with the key in the log.", "no Sec-Fetch-Site sent"
 	default:
-		return fmt.Sprintf("This browser says the request came from %q (Sec-Fetch-Site), which the box's sign-in doesn't take.", site), fmt.Sprintf("Sec-Fetch-Site %q", site)
+		return fmt.Sprintf("This browser says the request came from %q (Sec-Fetch-Site), which the proxy's sign-in doesn't take.", site), fmt.Sprintf("Sec-Fetch-Site %q", site)
 	}
 }
 

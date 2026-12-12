@@ -86,7 +86,7 @@ func lazyCatBox(t *testing.T, reached *bool) http.Handler {
 	onePortHome(t)
 	t.Setenv("LAZYCAT_APP_DOMAIN", lazyCatDomain)
 	t.Setenv("MAGPIE_WEB_SIGN_IN", "lazycat")
-	box, err := webBoxSignIn()
+	box, err := webBoxSignIn(&Web{Addr: "0.0.0.0:3430"})
 	if err != nil || box == nil {
 		t.Fatalf("MAGPIE_WEB_SIGN_IN=lazycat: %v", err)
 	}
@@ -347,11 +347,8 @@ func TestLazyCatSignInIsNoGatewayKey(t *testing.T) {
 	}
 }
 
-// MAGPIE_WEB_SIGN_IN takes lazycat in a LazyCat app, or nothing for the
-// key alone. lazycat without the app's domain (nothing in front of magpie
-// to set the box's headers) or with one that is no domain, and any other
-// value, are errors StartWeb returns before it serves anything. Without
-// it the box's headers open nothing.
+// StartWeb refuses unknown values and a LazyCat sign-in without a
+// valid app domain. With the setting unset, the box's headers open nothing.
 func TestWebBoxSignInChecksItsValue(t *testing.T) {
 	onePortHome(t)
 	for _, c := range []struct {
@@ -369,9 +366,13 @@ func TestWebBoxSignInChecksItsValue(t *testing.T) {
 	} {
 		t.Setenv("MAGPIE_WEB_SIGN_IN", c.sign)
 		t.Setenv("LAZYCAT_APP_DOMAIN", c.domain)
-		box, err := webBoxSignIn()
+		w := &Web{Addr: "0.0.0.0:3430"}
+		box, err := webBoxSignIn(w)
 		if (err == nil) != c.ok || (box != nil) != (c.ok && c.sign != "") {
 			t.Errorf("MAGPIE_WEB_SIGN_IN=%q, LAZYCAT_APP_DOMAIN=%q: %v, %v", c.sign, c.domain, box != nil, err)
+		}
+		if box != nil && w.BoxLink != "https://"+lazyCatDomain+"/" {
+			t.Errorf("LazyCat link %q", w.BoxLink)
 		}
 	}
 
@@ -388,7 +389,7 @@ func TestWebBoxSignInChecksItsValue(t *testing.T) {
 
 	t.Setenv("MAGPIE_WEB_SIGN_IN", "")
 	t.Setenv("LAZYCAT_APP_DOMAIN", lazyCatDomain)
-	box, _ := webBoxSignIn()
+	box, _ := webBoxSignIn(&Web{Addr: "127.0.0.1:3430"})
 	var reached bool
 	h := webServed("3430", onePortWebKey, "", box, http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		reached = true

@@ -4264,6 +4264,35 @@ the app opened at login serves the gateway too, and the two would take
 turns failing on the port. The app opened by hand while the service runs
 uses the service's gateway.
 
+### Tailscale Serve
+
+To open the dashboard from a phone on your tailnet without copying the
+web key, list the Tailscale logins that may administer magpie. Each gets
+full access to settings and keys. Run the page on loopback only.
+
+```sh
+MAGPIE_WEB_SIGN_IN=tailscale MAGPIE_TAILSCALE_ADMINS=alice@example.com,bob@example.com \
+  magpie web --addr 127.0.0.1:3430 --no-open
+```
+
+On the same computer, run `tailscale serve 3430` in another terminal and
+open the HTTPS `*.ts.net` address it prints. Use a current browser that
+sends `Sec-Fetch-Site`. [Tailscale Serve](https://tailscale.com/kb/1312/serve)
+removes any `Tailscale-User-Login` the client sent and supplies the device
+owner's login. The page checks it on every request and sets no cookie for
+it. Tagged devices and Funnel requests have no such login. The web key
+and its cookie still work. Agents still need a gateway key on this port.
+
+**Trust every process on the host.** A local program can send the same
+headers. Keep Serve as the only way other computers reach the page. A raw
+port forward or a second proxy that passes client headers would let its
+callers claim a listed login.
+
+Set both variables on the process serving the page. Restart it to change
+the list or unset `MAGPIE_WEB_SIGN_IN` to turn this off. Logins must match
+the header exactly, including case. Separate entries with commas. An empty
+entry, a wildcard `*` or a listener outside loopback stops startup.
+
 ### Docker
 
 `docker build` makes a server image: the terminal-only binary on Debian 13
@@ -4674,6 +4703,7 @@ magpie tui                      # the same thing, in the terminal; serves the ga
 magpie web                      # the app's window in a browser (WSL, a server over SSH); --lan, --addr, --no-open, --gateway, --tls-cert/--tls-key
                                 # (a new key each run; MAGPIE_WEB_KEY keeps one, for a page run as a service)
                                 # (in a LazyCat app, MAGPIE_WEB_SIGN_IN=lazycat lets the box's administrators in without it)
+                                # (behind Tailscale Serve, MAGPIE_WEB_SIGN_IN=tailscale admits the logins in MAGPIE_TAILSCALE_ADMINS)
                                 # (behind a reverse proxy, MAGPIE_WEB_URL=https://<the page there> prints the link through it)
 magpie serve                    # the gateway alone, no window; --web[=host:port] serves the page too, from the same process
                                 # --tls-cert <file> --tls-key <file>: https:// for other computers (see HTTPS under sharing)

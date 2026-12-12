@@ -88,19 +88,12 @@ const webRunKey = "MAGPIE_WEB_RUNKEY"
 // magpie, which keeps itself up to date as the app does. Every request needs the
 // key the link carries, taken once into a cookie other sites' pages can't
 // send with a POST (every change is one), so neither a page elsewhere nor
-// anyone else on the network reaches the settings and keys behind it. On a
-// LazyCat box, MAGPIE_WEB_SIGN_IN=lazycat lets the box's administrators in
-// without it, signed in to the box (webBoxSignIn).
+// anyone else on the network reaches the settings and keys behind it.
+// MAGPIE_WEB_SIGN_IN can also let administrators in through a LazyCat
+// box or Tailscale Serve (webBoxSignIn).
 func StartWeb(addr, version string) (*Web, error) {
 	Version = version
 	key, fixed, err := webKey()
-	if err != nil {
-		return nil, err
-	}
-	if !fixed {
-		webRunKeys.Store(key, true)
-	}
-	box, err := webBoxSignIn()
 	if err != nil {
 		return nil, err
 	}
@@ -117,12 +110,22 @@ func StartWeb(addr, version string) (*Web, error) {
 		}
 		return nil, err
 	}
+	// Check the address the kernel bound, before serving any request.
+	w := &Web{Addr: ln.Addr().String(), key: key, quit: make(chan struct{})}
+	box, err := webBoxSignIn(w)
+	if err != nil {
+		ln.Close()
+		return nil, err
+	}
 	// with --tls-cert, the page is HTTPS to other computers, as the
 	// gateway is: it carries the settings and keys
 	if ln, err = gateway.ServeTLS(ln); err != nil {
+		ln.Close()
 		return nil, err
 	}
-	w := &Web{Addr: ln.Addr().String(), key: key, quit: make(chan struct{})}
+	if !fixed {
+		webRunKeys.Store(key, true)
+	}
 	host, port, _ := net.SplitHostPort(w.Addr)
 	// artifacts' links name the page's address when it has a public one
 	// (#7665)
@@ -139,9 +142,6 @@ func StartWeb(addr, version string) (*Web, error) {
 		scheme = gateway.Scheme()
 	}
 	w.Link = scheme + "://" + net.JoinHostPort(host, port) + "/?k=" + url.QueryEscape(key)
-	if box != nil {
-		w.BoxLink = gateway.LazyCatURL() + "/"
-	}
 	w.srv = &http.Server{
 		Handler:           webServed(port, key, where, box, Handler(webHost{quit}, startBackend())),
 		ReadHeaderTimeout: 30 * time.Second,
@@ -270,9 +270,9 @@ func CheckWebKey(k string) error {
 
 // webGuard lets through requests with the key: in the link's k, which it
 // trades for a cookie (kept for webCookieAge) and a clean address, or in
-// that cookie; or, when box isn't nil, those it lets in (a LazyCat box's
-// administrators, signed in to the box). A page opened without either gets
-// a form to paste the key into (webSignInPath), which says why it was
+// that cookie, or through a configured proxy's sign-in (box).
+// A page opened without either gets a form to paste the key into
+// (webSignInPath), which says why it was
 // turned away and where the key is (where, "" for the start-up log's
 // link), so a bookmark doesn't send anyone back to the start-up log.
 func webGuard(cookie, key, where string, box boxSignIn, next http.Handler) http.Handler {
@@ -399,8 +399,7 @@ func webGuard(cookie, key, where string, box boxSignIn, next http.Handler) http.
 			why, short = "This browser's sign-in cookie holds a key that isn't this magpie web's: the key changed after it signed in (MAGPIE_WEB_KEY changed, or a start without it made a new one).", "its cookie holds another key"
 		}
 		lead := "the key is " + where + ". "
-		// on a LazyCat box the box's sign-in is the way in, with no
-		// cookie of the page's own: it alone says why not
+		// The proxy's sign-in sets no cookie. Show its reason for refusal.
 		if box != nil {
 			if why, short = box(r); why == "" {
 				next.ServeHTTP(rw, r)
